@@ -130,6 +130,64 @@ type DangConfig {
   }
 
   """
+  Set the complete list of modules that a Dagger import serves.
+
+  Each module is written as imports.<name>.modules.<module name>, with its
+  source and pin, as the engine reads the dependencies of a native module. A
+  module in ws is a path relative to ws.cwd, with no pin. A module with the
+  same source as a loaded module, or as a dependency of manifest, keeps that
+  name and pin. Loaded modules that are not in the list are removed. Two
+  modules with the same name are an error.
+  """
+  withDaggerModules(
+    """Workspace whose current directory holds dang.toml."""
+    ws: Workspace!,
+    """Import name, such as "Dagger"."""
+    name: String!,
+    """Modules to depend on."""
+    modules: [ModuleSource!]!,
+    """Loaded manifest whose dependencies move to dang.toml."""
+    manifest: ModuleManifest = null,
+    """Write the selected commit of each Git module instead of a loaded pin."""
+    lock: Boolean! = false,
+  ): DangConfig! {
+    let helpers = manifest ?? ModuleManifest()
+    let loadedModules = if (self.importField(name, "modules") == null) {
+      [] :: [String!]!
+    } else {
+      self.json.field(["imports", name, "modules"]).fields.map { key =>
+        helpers.newDependency(key, self.moduleField(name, key, "source"), self.moduleField(name, key, "pin"))
+      }
+    }
+    let loaded = loadedModules + helpers.legacyRuntimeDependencies.map { dependency => dependency.config }
+    let entries = modules.reduce(Dagger.json.withContents("{}" :: Dagger.JSON!)) { entries, module =>
+      let local = helpers.inWorkspace(ws, module)
+      let source = if (local) { helpers.localSource(ws, module) } else { module.asString }
+      let match = loaded.find { dependency =>
+        helpers.sameDependencySource(helpers.dependencySource(dependency), source)
+      }
+      let configuredName = if (match == null) { "" } else { helpers.dependencyName(match) }
+      let key = if (configuredName == "") { module.moduleOriginalName } else { configuredName }
+      if (entries.fields.contains(key)) {
+        raise "dang.toml import " + JSON.encode(name) + " has two modules named " + JSON.encode(key)
+      }
+      let pin = if (local) {
+        ""
+      } else if (lock) {
+        module.pin
+      } else if (match == null) {
+        ""
+      } else {
+        helpers.dependencyPin(match)
+      }
+      let withSource = entries.withField([key, "source"], Dagger.json.newString(source))
+      if (pin == "") { withSource } else { withSource.withField([key, "pin"], Dagger.json.newString(pin)) }
+    }
+    self.withField(["imports", name, "modules"],
+      if (modules.isEmpty) { Dagger.json.withContents("null" :: Dagger.JSON!) } else { entries })
+  }
+
+  """
   Write dang.toml at ws.cwd and return the modified workspace.
 
   Without a configured version, dang is set to "2.1".
@@ -172,6 +230,11 @@ type DangConfig {
       let raw = if (source.fields.contains(field)) { toString(source.field([field]).contents) } else { "null" }
       if (raw == "null") { null } else { raw }
     }
+  }
+
+  let moduleField(name: String!, key: String!, field: String!): String! {
+    let module = self.json.field(["imports", name, "modules", key])
+    if (module.fields.contains(field)) { module.field([field]).asString } else { "" }
   }
 }
 
@@ -548,12 +611,7 @@ type ModuleManifest {
       let module = dependency.module
       let local = if (module == null) { false } else { self.inWorkspace(ws, module) }
       let source = if (module != null and local) {
-        let relative = Path(self.normalizePath(module.sourceRootSubpath))
-          .relativeTo(Path(self.normalizePath(ws.cwd)))
-        if (relative == null) {
-          raise "cannot make dependency path relative to the manifest directory"
-        }
-        relative.string
+        self.localSource(ws, module)
       } else {
         self.dependencySource(dependency.config)
       }
@@ -668,6 +726,15 @@ type ModuleManifest {
         ws.moduleSource("/" + self.normalizePath(module.sourceRootSubpath)).asString == module.asString
       } rescue false
     }
+  }
+
+  let localSource(ws: Workspace!, module: ModuleSource!): String! {
+    let relative = Path(self.normalizePath(module.sourceRootSubpath))
+      .relativeTo(Path(self.normalizePath(ws.cwd)))
+    if (relative == null) {
+      raise "cannot make dependency path relative to the manifest directory"
+    }
+    relative.string
   }
 
   let normalizePath(path: String!): String! {
