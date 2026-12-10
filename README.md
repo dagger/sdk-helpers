@@ -36,6 +36,16 @@ The legacy runtime methods keep a loaded module source and engine version
 unless the caller passes new values. On an empty manifest, they use the
 manifest directory and the running engine version.
 
+## Use the native Dang runtime
+
+Call `manifest.withNativeEntrypoint` to write `[entrypoint] kind = "native"`
+with no `source`. A native module declares its engine version and dependencies
+in `dang.toml`, so the call removes the legacy runtime, module source, engine
+version, runtime dependencies, and the other settings that a native manifest
+does not have, such as `disableDefaultFunctionCaching`. It keeps the include
+paths. Generation then writes no `dagger.json`. Engines before
+`v1.0.0-beta.33` refuse a native manifest.
+
 ## Select the legacy runtime
 
 Each built-in runtime has its own method, such as `withLegacyPythonRuntime`.
@@ -162,6 +172,7 @@ runtime. A check over its cap fails acceptance.
 | `manifest/loads-manifest-formats` | JSON only, TOML only, both, and neither. TOML precedence and retained legacy-only JSON fields. | 120 s | None |
 | `manifest/writes-dang-entrypoint` | A Dang source file: kind `dang`, source, name, replacement of an earlier entrypoint, and no legacy output. | 120 s | None |
 | `manifest/writes-module-entrypoint` | A versioned module reference: kind `module`, source, name, replacement of an earlier entrypoint, and no legacy output. | 120 s | None |
+| `manifest/writes-native-entrypoint` | A native entrypoint: kind `native`, no source, kept include paths, no legacy fields, and no legacy output. | 120 s | None |
 | `manifest/removes-entrypoint` | Removal of a loaded entrypoint keeps the other loaded fields and pins. A manifest left without an entrypoint or runtime is rejected. | 120 s | None |
 | `manifest/writes-builtin-legacy-runtimes` | Each runtime method matches `withLegacyRuntime`. Explicit, default, and loaded values, and version normalization. | 120 s | None |
 | `manifest/removes-legacy-dependencies` | Named removal, unnamed-source removal, list replacement, and clearing. Other dependencies and the original builder stay intact. | 120 s | None |

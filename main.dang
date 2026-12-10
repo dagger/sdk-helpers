@@ -325,6 +325,22 @@ type ModuleManifest {
     self.withEntrypoint("module", source)
   }
 
+  """
+  Use the engine's native Dang runtime, which has no entrypoint source.
+
+  A native module declares its engine version and dependencies in dang.toml,
+  so this removes the legacy runtime, module source, engine version, runtime
+  dependencies, and the other settings that a native manifest does not have,
+  such as disableDefaultFunctionCaching. Include paths are kept.
+  """
+  withNativeEntrypoint: ModuleManifest! {
+    let include = legacyInclude
+    self.tomlConfig = null
+    include.reduce(self.withoutLegacyFields.withEntrypoint("native", "")) { manifest, path =>
+      manifest.withLegacyInclude(path)
+    }
+  }
+
   """Remove the entrypoint, including one loaded from a manifest."""
   withoutEntrypoint: ModuleManifest! {
     self.withEntrypoint("", "")
@@ -463,15 +479,18 @@ type ModuleManifest {
     }
     let hasEntrypointKind = entrypointKind != ""
     let hasEntrypointSource = entrypointSource != ""
-    if (hasEntrypointKind != hasEntrypointSource) {
+    if (hasEntrypointKind != hasEntrypointSource and entrypointKind != "native") {
       raise "module manifest entrypoint kind and source must be set together"
     }
-    if (hasEntrypointKind and entrypointKind != "dang" and entrypointKind != "module") {
-      raise "module manifest entrypoint kind must be dang or module"
+    if (entrypointKind == "native" and hasEntrypointSource) {
+      raise "module manifest native entrypoint has no source"
+    }
+    if (hasEntrypointKind and entrypointKind != "dang" and entrypointKind != "module" and entrypointKind != "native") {
+      raise "module manifest entrypoint kind must be dang, module, or native"
     }
     let hasLegacyFields = legacyModuleSource != "" or
       legacyEngineVersion != "" or
-      !legacyInclude.isEmpty or
+      (!legacyInclude.isEmpty and entrypointKind != "native") or
       !legacyRuntimeDependencies.isEmpty
     if (legacyRuntime == "" and hasLegacyFields) {
       raise "module manifest legacy runtime is required when legacy fields are set"
@@ -885,7 +904,7 @@ type ModuleManifest {
     } else {
       [
         "[entrypoint]\nkind = " + self.tomlString(entrypointKind) +
-          "\nsource = " + self.tomlString(entrypointSource),
+          (if (entrypointSource == "") { "" } else { "\nsource = " + self.tomlString(entrypointSource) }),
       ]
     }
     let tables = runtimeTable + dependencyTables + codegenTable + clientTables + entrypointTable
