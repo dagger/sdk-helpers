@@ -508,6 +508,57 @@ type SDKHelpersDev {
     self.assertContains(invalid, "load dang.toml")
   }
 
+  """Dagger modules replace the loaded list, keep loaded and manifest names and pins, and write the selected commit on lock."""
+  writesDaggerModules: Void @check {
+    let git = Dagger.moduleSource("github.com/dagger/sdk-helpers@" + self.gitCommit)
+    let directory = Dagger.directory
+      .withNewFile("deps/lib/dagger.json", "{\"name\":\"lib\",\"engineVersion\":\"v0.21.9\",\"sdk\":\"dang\"}")
+      .withNewFile("deps/lib/main.dang", "type Lib { hello: String! { \"hello\" } }")
+      .withNewFile("app/dang.toml", "[imports.Dagger]\ndagger = \"v1.0.0-beta.33\"\n\n" +
+        "[imports.Dagger.modules.\"my.lib\"]\nsource = \"../deps/lib\"\n\n" +
+        "[imports.Dagger.modules.helpers]\nsource = " + JSON.encode(git.asString) + "\npin = \"loaded-pin\"\n\n" +
+        "[imports.Dagger.modules.old]\nsource = \"../old\"\n")
+    let ws = directory.asWorkspace.withWorkdir("app")
+    let lib = directory.asModuleSource(sourceRootPath: "deps/lib")
+    let loaded = sdkHelpers.loadDangConfig(ws)
+    let modules = ["imports", "Dagger", "modules"]
+
+    let kept = loaded.withDaggerModules(ws, "Dagger", [lib, git]).generate(ws)
+    self.assertModuleNames(kept, ["helpers", "my.lib"])
+    self.assertTOMLString(kept, modules + ["my.lib", "source"], "../deps/lib")
+    self.assertTOMLString(kept, modules + ["helpers", "source"], git.asString)
+    self.assertTOMLString(kept, modules + ["helpers", "pin"], "loaded-pin")
+    self.assertTOMLString(kept, ["imports", "Dagger", "dagger"], "v1.0.0-beta.33")
+
+    let locked = loaded.withDaggerModules(ws, "Dagger", [lib, git], lock: true).generate(ws)
+    self.assertTOMLString(locked, modules + ["helpers", "pin"], self.gitCommit)
+    if (self.tomlValue(locked.file("dang.toml").contents).field(modules + ["my.lib"]).fields.contains("pin")) {
+      raise "a local module must not have a pin:\n" + locked.file("dang.toml").contents
+    }
+
+    let manifest = sdkHelpers.moduleManifest(loadToml: Dagger.file("dagger-module.toml",
+      "name = \"app\"\nengineVersion = \"v1.0.0-beta.33\"\n\n[runtime]\nsource = \"dang\"\n\n" +
+        "[[dependencies]]\nname = \"alias\"\nsource = \"../deps/lib\"\n"))
+    let fresh = sdkHelpers.dangConfig().withDaggerImport("Dagger", "v1.0.0-beta.33")
+      .withDaggerModules(ws, "Dagger", [lib, git], manifest: manifest).generate(ws)
+    self.assertModuleNames(fresh, ["alias", "sdk-helpers"])
+    self.assertTOMLString(fresh, modules + ["alias", "source"], "../deps/lib")
+    self.assertAbsent(fresh.file("dang.toml").contents, "pin")
+
+    let cleared = loaded.withDaggerModules(ws, "Dagger", []).generate(ws).file("dang.toml").contents
+    self.assertAbsent(cleared, "modules")
+    self.assertContains(cleared, "dagger = \"v1.0.0-beta.33\"")
+  }
+
+  let assertModuleNames(ws: Workspace!, expected: [String!]!): Void {
+    let contents = ws.file("dang.toml").contents
+    let actual = self.tomlValue(contents).field(["imports", "Dagger", "modules"]).fields
+    if (actual.length != expected.length or !expected.reject { name => actual.contains(name) }.isEmpty) {
+      raise "expected modules " + expected.join(", ") + " in:\n" + contents
+    }
+    null
+  }
+
   """Generated dang.toml has no indentation and decodes to the loaded data."""
   writesUnindentedDangConfig: Void @check {
     let input = "dang = \"2.1\"\n\n[imports]\n  [imports.Api]\n    schema = \"  api\\n  .graphqls\"\n" +
