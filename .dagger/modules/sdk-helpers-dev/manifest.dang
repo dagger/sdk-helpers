@@ -119,6 +119,24 @@ type ManifestChecks {
     self.assertAbsent(legacy.file("dagger.json").contents, source)
   }
 
+  """A native entrypoint has no source and replaces the legacy fields, but keeps include paths."""
+  writesNativeEntrypoint: Void @check {
+    let ws = self.workspace.withNewFile("dagger.json", "{}")
+    let legacy = sdkHelpers.moduleManifest(loadJson: Dagger.file("dagger.json",
+      "{\"name\":\"check\",\"engineVersion\":\"v0.20.3\",\"sdk\":\"dang\",\"source\":\".\"," +
+        "\"disableDefaultFunctionCaching\":true,\"include\":[\"src/**\"],\"exclude\":[\"tmp\"]," +
+        "\"dependencies\":[{\"name\":\"dep\",\"source\":\"example.invalid/dep\",\"pin\":\"def\"}]}"))
+    let expected = "name = \"check\"\ninclude = [\"src/**\", \"!tmp\"]\n\n[entrypoint]\nkind = \"native\"\n"
+    let output = legacy.withNativeEntrypoint.generate(ws, lock: true)
+    self.assertSame(output.file("dagger-module.toml").contents, expected)
+    if (output.directory(".").exists("dagger.json")) {
+      raise "a native entrypoint must not generate dagger.json"
+    }
+    self.assertSame(sdkHelpers.loadModuleManifest(output).generate(output).file("dagger-module.toml").contents, expected)
+    self.assertSame(sdkHelpers.moduleManifest().withName("check").withNativeEntrypoint.generate(ws)
+      .file("dagger-module.toml").contents, "name = \"check\"\n\n[entrypoint]\nkind = \"native\"\n")
+  }
+
   """Removing a loaded entrypoint keeps every other loaded field, and the module then needs a runtime."""
   removesEntrypoint: Void @check {
     let ws = self.workspace
@@ -330,7 +348,10 @@ type ManifestChecks {
         message: "module manifest entrypoint kind and source must be set together"}},
       {{manifest: sdkHelpers.moduleManifest(loadToml: Dagger.file("dagger-module.toml",
         "name = \"check\"\n[entrypoint]\nkind = \"python\"\nsource = \"main.py\"\n")),
-        message: "module manifest entrypoint kind must be dang or module"}},
+        message: "module manifest entrypoint kind must be dang, module, or native"}},
+      {{manifest: sdkHelpers.moduleManifest(loadToml: Dagger.file("dagger-module.toml",
+        "name = \"check\"\n[entrypoint]\nkind = \"native\"\nsource = \"main.dang\"\n")),
+        message: "module manifest native entrypoint has no source"}},
     ].each { invalid =>
       let validated = {
         invalid.manifest.validate
