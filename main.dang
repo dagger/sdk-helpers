@@ -199,7 +199,10 @@ type DangConfig {
     let versioned = self.withVersion(self.version)
     # TOML.encode indents nested tables and escapes newlines in strings, so leading spaces are only indentation.
     let lines = TOML.encode(JSON.decode(versioned.config)).split("\n").map { line => line.trimLeft(" ") }
-    ws.withNewFile("dang.toml", lines.join("\n") + "\n", permissions: 420)
+    let spaced = lines.map { line, index =>
+      if (index > 0 and line.hasPrefix("[") and (lines[index - 1] ?? "") != "") { "\n" + line } else { line }
+    }
+    ws.withNewFile("dang.toml", spaced.join("\n") + "\n", permissions: 420)
   }
 
   let load(contents: String!): DangConfig! {

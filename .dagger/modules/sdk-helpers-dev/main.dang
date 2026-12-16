@@ -559,7 +559,7 @@ type SDKHelpersDev {
     null
   }
 
-  """Generated dang.toml has no indentation and decodes to the loaded data."""
+  """Generated dang.toml has no indentation, a blank line before each table, and decodes to the loaded data."""
   writesUnindentedDangConfig: Void @check {
     let input = "dang = \"2.1\"\n\n[imports]\n  [imports.Api]\n    schema = \"  api\\n  .graphqls\"\n" +
       "    [imports.Api.headers]\n      X-Token = \"${TOKEN}\"\n  [imports.Dagger]\n    dagger = true\n" +
@@ -568,6 +568,9 @@ type SDKHelpersDev {
       .generate(self.workspace).file("dang.toml").contents
     if (output.hasPrefix(" ") or output.contains("\n ")) {
       raise "dang.toml must not be indented:\n" + output
+    }
+    if (output.containsMatch(`[^\n]\n\[`) or output.contains("\n\n\n")) {
+      raise "dang.toml must have one blank line before each table:\n" + output
     }
     if (JSON.encode(TOML.decode(output)) != JSON.encode(TOML.decode(input))) {
       raise "dang.toml must decode to the loaded data:\n" + output
