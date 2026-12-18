@@ -119,7 +119,7 @@ type ManifestChecks {
     self.assertAbsent(legacy.file("dagger.json").contents, source)
   }
 
-  """A native entrypoint has no source and replaces the legacy fields, but keeps include paths."""
+  """A native manifest has only a name, or a native entrypoint to keep include paths, and replaces the legacy fields."""
   writesNativeEntrypoint: Void @check {
     let ws = self.workspace.withNewFile("dagger.json", "{}")
     let legacy = sdkHelpers.moduleManifest(loadJson: Dagger.file("dagger.json",
@@ -134,10 +134,15 @@ type ManifestChecks {
     }
     self.assertSame(sdkHelpers.loadModuleManifest(output).generate(output).file("dagger-module.toml").contents, expected)
     self.assertSame(sdkHelpers.moduleManifest().withName("check").withNativeEntrypoint.generate(ws)
-      .file("dagger-module.toml").contents, "name = \"check\"\n\n[entrypoint]\nkind = \"native\"\n")
+      .file("dagger-module.toml").contents, "name = \"check\"\n")
+    let loadedNative = sdkHelpers.moduleManifest(loadToml: Dagger.file("dagger-module.toml",
+      "name = \"check\"\n\n[entrypoint]\nkind = \"native\"\n"))
+    self.assertSame(loadedNative.generate(ws).file("dagger-module.toml").contents,
+      "name = \"check\"\n\n[entrypoint]\nkind = \"native\"\n")
+    self.assertSame(loadedNative.withNativeEntrypoint.generate(ws).file("dagger-module.toml").contents, "name = \"check\"\n")
   }
 
-  """Removing a loaded entrypoint keeps every other loaded field, and the module then needs a runtime."""
+  """Removing a loaded entrypoint keeps every other loaded field, and a module without a runtime is native."""
   removesEntrypoint: Void @check {
     let ws = self.workspace
     let fields = "name = \"check\"\nengineVersion = \"v0.20.3\"\ninclude = [\"src/**\"]\nsource = \"src\"\n\n" +
@@ -156,8 +161,7 @@ type ManifestChecks {
     self.assertContains(loaded.generate(ws).file("dagger-module.toml").contents, "[entrypoint]")
 
     let entrypointOnly = sdkHelpers.moduleManifest(loadToml: self.loadedEntrypoint).withoutEntrypoint
-    self.assertContains(self.generationError(entrypointOnly.generate(ws)),
-      "module manifest requires an entrypoint or legacy runtime")
+    self.assertSame(entrypointOnly.generate(ws).file("dagger-module.toml").contents, "name = \"check\"\n")
     self.assertSameManifests(
       entrypointOnly.withLegacyGoRuntime(engineVersion: "v0.20.3").generate(ws),
       sdkHelpers.moduleManifest().withName("check").withLegacyGoRuntime(engineVersion: "v0.20.3").generate(ws),
@@ -322,9 +326,6 @@ type ManifestChecks {
     let named = fresh.withName("check")
     [
       {{manifest: fresh, message: "module manifest name is required"}},
-      {{manifest: named, message: "module manifest requires an entrypoint or legacy runtime"}},
-      {{manifest: named.withLegacyGoRuntime(engineVersion: "v0.20.3").withoutLegacyFields,
-        message: "module manifest requires an entrypoint or legacy runtime"}},
       {{manifest: named.withLegacyInclude("src/**"), message: "module manifest legacy runtime is required"}},
       {{manifest: named.withLegacyRuntime("/opt/runtime"), message: "local dependency source must be relative"}},
       {{manifest: named.withLegacyRuntime("C:/runtime"), message: "local dependency source must be relative"}},

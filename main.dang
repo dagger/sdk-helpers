@@ -392,17 +392,20 @@ type ModuleManifest {
   }
 
   """
-  Use the engine's native Dang runtime, which has no entrypoint source.
+  Use the engine's native Dang runtime: a manifest with only a name.
 
   A native module declares its engine version and dependencies in dang.toml,
-  so this removes the legacy runtime, module source, engine version, runtime
-  dependencies, and the other settings that a native manifest does not have,
-  such as disableDefaultFunctionCaching. Include paths are kept.
+  so this removes the entrypoint, legacy runtime, module source, engine
+  version, runtime dependencies, and the other settings that a native manifest
+  does not have, such as disableDefaultFunctionCaching. Include paths are kept
+  with `[entrypoint] kind = "native"`, because the engine reads a manifest
+  with any key besides the name and no entrypoint as a legacy one.
   """
   withNativeEntrypoint: ModuleManifest! {
     let include = legacyInclude
     self.tomlConfig = null
-    include.reduce(self.withoutLegacyFields.withEntrypoint("native", "")) { manifest, path =>
+    let kind = if (include.isEmpty) { "" } else { "native" }
+    include.reduce(self.withoutLegacyFields.withEntrypoint(kind, "")) { manifest, path =>
       manifest.withLegacyInclude(path)
     }
   }
@@ -566,9 +569,6 @@ type ModuleManifest {
       if (legacyEngineVersion == "") {
         raise "module manifest legacy engine version is required"
       }
-    }
-    if (!hasEntrypointKind and legacyRuntime == "") {
-      raise "module manifest requires an entrypoint or legacy runtime"
     }
     let target = targetEngineVersion ?? ""
     if (target != "" and legacyRuntime != "") {
